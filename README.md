@@ -71,6 +71,11 @@ CommonJS works too:
 const { brierScore } = require('forecast-calibration-kit');
 ```
 
+To evaluate a model against a baseline, see the [paired forecast example](./examples/evaluate-baseline.mjs).
+It uses the same resolved events for both forecasts and shows how a base-rate
+forecast can be calibrated overall while scoring worse on individual predictions.
+From a clone, run `npm ci`, `npm run build`, then `node examples/evaluate-baseline.mjs`.
+
 ## API
 
 All functions take a non-empty array of `Sample` objects
