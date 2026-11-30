@@ -22,6 +22,30 @@ function fakeIo(overrides: Partial<CliIo> = {}): CliIo {
 }
 
 describe('parseArgs', () => {
+  it.each(['-data.json', '--help', '--version', '--bins=2', '--', '-'])(
+    'accepts the literal file name %s after the end-of-options marker',
+    (input) => {
+      expect(parseArgs(['--', input])).toEqual({
+        input,
+        bins: 10,
+        format: 'table',
+        help: false,
+        version: false,
+      });
+    },
+  );
+
+  it('keeps options before the marker and rejects extra file arguments after it', () => {
+    expect(parseArgs(['--bins=5', '--format=json', '--', '-data.json'])).toMatchObject({
+      bins: 5,
+      format: 'json',
+      input: '-data.json',
+    });
+    expect(() => parseArgs(['--', 'a.json', 'b.json'])).toThrow(/Unexpected extra argument/);
+    expect(() => parseArgs(['a.json', '--', 'b.json'])).toThrow(/Unexpected extra argument/);
+    expect(() => parseArgs(['--unknown', '--', 'data.json'])).toThrow(/Unknown option/);
+  });
+
   it('applies sensible defaults', () => {
     expect(parseArgs([])).toEqual({
       bins: 10,
@@ -65,6 +89,12 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--bins', 'abc'])).toThrow(/expects a number/);
     expect(() => parseArgs(['--eps', 'abc'])).toThrow(/expects a number/);
   });
+
+  it('rejects an unsafe integer for --bins as a usage error', async () => {
+    expect(() => parseArgs(['--bins', '9007199254740992'])).toThrow(CliArgError);
+    const result = await run(['--bins=9007199254740992'], fakeIo());
+    expect(result.exitCode).toBe(2);
+  });
 });
 
 describe('computeReport', () => {
@@ -90,6 +120,20 @@ describe('computeReport', () => {
 });
 
 describe('formatReport', () => {
+  it('labels the decomposition as applying to bin-mean forecasts', () => {
+    const report = computeReport(
+      [
+        { p: 0.1, outcome: 0 },
+        { p: 0.9, outcome: 1 },
+      ],
+      { bins: 1 },
+    );
+    expect(report.brierScore).toBeCloseTo(0.01, 12);
+    const table = formatReport(report, 'table');
+    expect(table).toContain('Brier decomposition (bin-mean forecasts)');
+    expect(table).not.toContain('Brier = reliability - resolution + uncertainty');
+  });
+
   it('produces valid JSON in json mode', () => {
     const report = computeReport(SAMPLES);
     const parsed = JSON.parse(formatReport(report, 'json'));
@@ -107,6 +151,107 @@ describe('formatReport', () => {
 });
 
 describe('run', () => {
+  describe.each(['file', 'stdin'] as const)('%s read errors', (source) => {
+    const invokeWithError = (error: unknown) =>
+      run(
+        source === 'file' ? ['data.json'] : [],
+        fakeIo({
+          readFile: () => {
+            throw error;
+          },
+          readStdin: async () => {
+            throw error;
+          },
+        }),
+      );
+
+    it.each([
+      ['a string', 'read failed', 'read failed'],
+      ['null', null, 'null'],
+      ['undefined', undefined, 'undefined'],
+      ['a symbol', Symbol('read failed'), 'Symbol(read failed)'],
+    ])('reports %s without rejecting', async (_name, error, detail) => {
+      await expect(invokeWithError(error)).resolves.toEqual({
+        stdout: '',
+        stderr: `Failed to read input: ${detail}\n`,
+        exitCode: 1,
+      });
+    });
+
+    it.each([
+      ['an object without a prototype', () => Object.create(null) as unknown],
+      [
+        'an object whose string conversion throws',
+        () => ({
+          toString() {
+            throw new Error('Cannot inspect failure');
+          },
+        }),
+      ],
+      [
+        'an Error whose message getter throws',
+        () =>
+          Object.defineProperty(new Error(), 'message', {
+            get() {
+              throw new Error('Cannot read failure');
+            },
+          }),
+      ],
+    ] as const)('handles %s without losing the read failure', async (_name, makeError) => {
+      await expect(invokeWithError(makeError())).resolves.toEqual({
+        stdout: '',
+        stderr: 'Failed to read input: Unknown error\n',
+        exitCode: 1,
+      });
+    });
+  });
+
+  it('reads a flag-like file name literally after --', async () => {
+    let requestedPath: string | undefined;
+    const result = await run(
+      ['--format=json', '--', '--help'],
+      fakeIo({
+        readFile: (path) => {
+          requestedPath = path;
+          return SAMPLES_JSON;
+        },
+      }),
+    );
+    expect(requestedPath).toBe('--help');
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual(computeReport(SAMPLES));
+  });
+
+  it('uses stdin when -- is not followed by a file name', async () => {
+    const result = await run(
+      ['--format=json', '--'],
+      fakeIo({ readStdin: async () => SAMPLES_JSON }),
+    );
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(computeReport(SAMPLES));
+  });
+
+  it.each(['file', 'stdin'] as const)(
+    'accepts UTF-8 JSON with a leading BOM from %s',
+    async (source) => {
+      const raw = `\uFEFF${SAMPLES_JSON}\r\n`;
+      const result = await run(
+        source === 'file' ? ['data.json', '--format=json'] : ['--format=json'],
+        fakeIo({ readFile: () => raw, readStdin: async () => raw }),
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe('');
+      expect(JSON.parse(result.stdout)).toEqual(computeReport(SAMPLES));
+    },
+  );
+
+  it('rejects a BOM embedded inside the JSON document', async () => {
+    const result = await run([], fakeIo({ readStdin: async () => '[\uFEFF{"p":0,"outcome":0}]' }));
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('not valid JSON');
+  });
+
   it('prints the version and exits 0', async () => {
     const result = await run(['--version'], fakeIo());
     expect(result.exitCode).toBe(0);

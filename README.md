@@ -43,10 +43,11 @@ import {
   calibrationCurve,
   expectedCalibrationError,
   brierDecomposition,
+  type Sample,
 } from 'forecast-calibration-kit';
 
 // Each sample pairs a forecast probability `p` in [0, 1] with a binary outcome (0 or 1).
-const samples = [
+const samples: Sample[] = [
   { p: 0.9, outcome: 1 },
   { p: 0.8, outcome: 1 },
   { p: 0.3, outcome: 0 },
@@ -82,6 +83,8 @@ All functions take a non-empty array of `Sample` objects
 (`{ p: number /* [0,1] */, outcome: 0 | 1 }`) and throw a `CalibrationError`
 if the input is empty or malformed (`p` out of range, `outcome` not `0`/`1`,
 invalid options).
+Options must be objects. Omitted or `undefined` values use the defaults;
+explicit `null` values are invalid.
 
 ### `brierScore(samples): number`
 
@@ -103,6 +106,11 @@ returns, for each non-empty bin, the mean forecast (`meanPredicted`) and the
 observed frequency of positives (`observedFrequency`). Plot `observedFrequency`
 against `meanPredicted` to draw a **reliability diagram**; a perfectly calibrated
 forecaster lies on the diagonal. Empty bins are omitted.
+Bin `k` covers `[k / bins, (k + 1) / bins)`; a probability exactly on a boundary
+belongs to the bin on its right, and `p = 1` belongs to the last bin.
+The bin count must be a positive safe integer (at most `Number.MAX_SAFE_INTEGER`).
+Memory usage scales with occupied bins, so a fine resolution does not allocate
+an array of empty bins.
 
 ### `expectedCalibrationError(samples, opts?): number`
 
@@ -125,10 +133,20 @@ brierScore = reliability − resolution + uncertainty
 - **uncertainty** — `baseRate · (1 − baseRate)`, the intrinsic variance of the
   outcome; a property of the data, not of the forecasts.
 
-The identity holds exactly when forecasts are constant within each bin and
-approximately otherwise (the gap is the within-bin variance of the forecasts,
-which shrinks as `bins` grows) — the standard behaviour of the binned Brier
-decomposition.
+The reconstruction is the Brier score obtained by replacing each forecast with
+its bin's mean probability. It equals the original Brier score when forecasts
+are constant within each bin. Otherwise:
+
+```
+original Brier score - reconstruction
+  = Σ_bins (count_b / N) · [Var(p | bin) - 2 · Cov(p, outcome | bin)]
+```
+
+Variance and covariance here use the population denominator (`count_b`). The
+gap can have either sign and need not be small for coarse bins. For example,
+`[{ p: 0.1, outcome: 0 }, { p: 0.9, outcome: 1 }]` has Brier score `0.01`, but
+with one bin the reconstruction is `0.25`. Finer bins reduce the variation within
+each bin, though the absolute gap need not decrease monotonically.
 
 ## Choosing a metric
 
@@ -150,6 +168,8 @@ calibration curve when you specifically care about whether "70%" really happens
 
 Score a JSON dataset without writing any code. Input is a JSON array of
 `{ "p": <0..1>, "outcome": <0|1> }`, read from a file argument or from stdin.
+Input must be UTF-8; a leading byte order mark (BOM) is accepted.
+Malformed UTF-8 byte sequences are rejected as input errors.
 
 ```bash
 # From a file
@@ -160,6 +180,9 @@ echo '[{"p":0.9,"outcome":1},{"p":0.2,"outcome":0}]' | npx forecast-calibration-
 
 # Options
 npx forecast-calibration-kit data.json --bins 5 --format json
+
+# File names that start with a dash: put options before the -- marker
+npx forecast-calibration-kit --format json -- -data.json
 ```
 
 Options:
@@ -186,7 +209,7 @@ Brier score                   0.1974
 Log loss                      0.5775
 Expected calibration error    0.0965
 
-Brier decomposition (Brier = reliability - resolution + uncertainty)
+Brier decomposition (bin-mean forecasts)
   reliability                 0.0147
   resolution                  0.0608
   uncertainty                 0.2400
@@ -199,7 +222,9 @@ Calibration curve (5 non-empty bin(s))
 ```
 
 The CLI exits `0` on success, `1` on a data error (unreadable file, invalid JSON,
-out-of-range values), and `2` on a usage error (unknown flag, no input).
+out-of-range values) or output write failure, and `2` on a usage error (unknown
+flag, no input). If a downstream command closes the output pipe early, the CLI
+exits `1` quietly, without a stack trace.
 
 ## Contributing
 

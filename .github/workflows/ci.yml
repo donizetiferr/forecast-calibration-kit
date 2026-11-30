@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Lint, typecheck, test & build
@@ -13,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [18, 20, 22]
+        node-version: [22, 24]
 
     steps:
       - name: Checkout
@@ -42,3 +45,41 @@ jobs:
 
       - name: Smoke-test the CLI
         run: npm run smoke
+
+      - name: Verify documented baseline comparison
+        run: node examples/evaluate-baseline.mjs
+
+      - name: Share the built package with runtime checks
+        if: matrix.node-version == 24
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  runtime:
+    name: Package runtime on Node.js ${{ matrix.node-version }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-dist
+          path: dist/
+
+      - name: Verify ESM, CommonJS and the CLI on the supported runtime
+        run: |
+          node examples/evaluate-baseline.mjs
+          node --input-type=commonjs -e "require('node:assert/strict').equal(require('forecast-calibration-kit').brierScore([{ p: 0.5, outcome: 1 }]), 0.25)"
+          node dist/cli.js examples/sample.json

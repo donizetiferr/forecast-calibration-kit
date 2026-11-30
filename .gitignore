@@ -8,3 +8,5 @@ coverage/
 .env.*
 .idea/
 .vscode/
+/AGENTS.md
+/CLAUDE.md

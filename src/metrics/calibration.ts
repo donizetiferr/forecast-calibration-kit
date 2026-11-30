@@ -1,6 +1,7 @@
 import type { BinningOptions, CalibrationBin, Sample } from '../types';
-import { assertBins, assertSamples } from '../validation';
-import { binMidpoint, binSamples } from './_binning';
+import { assertBins, assertOptions, assertSamples } from '../validation';
+import { binCalibrationGap, binMidpoint, binSamples } from './_binning';
+import { CompensatedSum } from './_sum';
 
 const DEFAULT_BINS = 10;
 
@@ -26,19 +27,16 @@ export function calibrationCurve(
   opts: BinningOptions = {},
 ): CalibrationBin[] {
   assertSamples(samples);
-  const bins = opts.bins ?? DEFAULT_BINS;
+  assertOptions(opts);
+  const bins = opts.bins === undefined ? DEFAULT_BINS : opts.bins;
   assertBins(bins);
 
   const aggregates = binSamples(samples, bins);
   const curve: CalibrationBin[] = [];
-  for (let i = 0; i < aggregates.length; i++) {
-    const { count, sumP, sumOutcome } = aggregates[i]!;
-    if (count === 0) {
-      continue;
-    }
+  for (const { index, count, meanPredicted, sumOutcome } of aggregates) {
     curve.push({
-      binMidpoint: binMidpoint(i, bins),
-      meanPredicted: sumP / count,
+      binMidpoint: binMidpoint(index, bins),
+      meanPredicted,
       observedFrequency: sumOutcome / count,
       count,
     });
@@ -66,19 +64,15 @@ export function expectedCalibrationError(
   opts: BinningOptions = {},
 ): number {
   assertSamples(samples);
-  const bins = opts.bins ?? DEFAULT_BINS;
+  assertOptions(opts);
+  const bins = opts.bins === undefined ? DEFAULT_BINS : opts.bins;
   assertBins(bins);
 
   const n = samples.length;
   const aggregates = binSamples(samples, bins);
-  let ece = 0;
-  for (const { count, sumP, sumOutcome } of aggregates) {
-    if (count === 0) {
-      continue;
-    }
-    const meanPredicted = sumP / count;
-    const observedFrequency = sumOutcome / count;
-    ece += (count / n) * Math.abs(meanPredicted - observedFrequency);
+  const ece = new CompensatedSum();
+  for (const { count, meanPredicted, sumOutcome } of aggregates) {
+    ece.addProduct(binCalibrationGap(meanPredicted, sumOutcome, count), count);
   }
-  return ece;
+  return ece.mean(n);
 }

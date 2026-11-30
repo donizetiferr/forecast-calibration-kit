@@ -20,7 +20,9 @@ export interface Sample {
 export interface BinningOptions {
   /**
    * Number of equal-width bins over the `[0, 1]` probability range.
-   * Must be a positive integer. Defaults to `10`.
+   * Bin `k` covers `[k / bins, (k + 1) / bins)`; `p = 1` is in the last bin.
+   * Must be a positive safe integer (at most `Number.MAX_SAFE_INTEGER`).
+   * Defaults to `10`. Only occupied bins are stored.
    */
   bins?: number;
 }
@@ -55,8 +57,10 @@ export interface CalibrationBin {
  * The Murphy decomposition of the Brier score.
  *
  * The three terms satisfy the identity
- * `brierScore = reliability - resolution + uncertainty` (exactly when forecasts
- * are constant within each bin; approximately otherwise).
+ * `brierScore = reliability - resolution + uncertainty` for forecasts replaced
+ * by their bin means. This also equals the original score when forecasts are
+ * constant within each bin. Otherwise, the gap depends on within-bin forecast
+ * variance and covariance with outcomes, and may have either sign.
  *
  * @property reliability Weighted mean squared gap between forecast and observed
  *                       frequency per bin. Lower is better (0 = perfectly calibrated bins).

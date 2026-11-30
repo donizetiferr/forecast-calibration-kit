@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-11-29
+
+### Fixed
+
+- Preserve numerical precision in Brier score, log loss, reliability curves,
+  expected calibration error, and the Brier decomposition, including extreme
+  probabilities and large bin counts.
+- Reject invalid metric options and malformed UTF-8 input consistently. The CLI
+  accepts a UTF-8 BOM and file names beginning with a hyphen after `--`.
+- Preserve complete CLI output on slow pipes and handle stream errors cleanly.
+- Resolve TypeScript declarations correctly for ESM and CommonJS consumers.
+
+### Changed
+
+- Added a runnable example that compares a probabilistic forecast with a baseline.
+- Verify the built package on Node.js 18, 20, 22, and 24 independently of the
+  development tooling.
+
+[0.1.3]: https://www.npmjs.com/package/forecast-calibration-kit/v/0.1.3
+
 ## [0.1.2] - 2026-07-08
 
 ### Changed

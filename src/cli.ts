@@ -1,5 +1,5 @@
 import type { BrierDecomposition, CalibrationBin, Sample } from './types';
-import { assertSamples } from './validation';
+import { assertOptions, assertSamples } from './validation';
 import { brierScore } from './metrics/brier';
 import { logLoss } from './metrics/logLoss';
 import { calibrationCurve, expectedCalibrationError } from './metrics/calibration';
@@ -50,7 +50,7 @@ export interface CliResult {
 
 const DEFAULT_BINS = 10;
 const USAGE =
-  'Usage: forecast-calibration-kit [FILE] [--bins <n>] [--format table|json] [--eps <e>]';
+  'Usage: forecast-calibration-kit [--bins <n>] [--format table|json] [--eps <e>] [--] [FILE]';
 
 /**
  * Parses CLI arguments (everything after the node executable and script name).
@@ -59,10 +59,18 @@ const USAGE =
  */
 export function parseArgs(argv: readonly string[]): CliOptions {
   const opts: CliOptions = { bins: DEFAULT_BINS, format: 'table', help: false, version: false };
+  let positionalOnly = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === '-h' || arg === '--help') {
+    if (arg === '--' && !positionalOnly) {
+      positionalOnly = true;
+    } else if (positionalOnly || !arg.startsWith('-')) {
+      if (opts.input !== undefined) {
+        throw new CliArgError(`Unexpected extra argument: ${arg}`);
+      }
+      opts.input = arg;
+    } else if (arg === '-h' || arg === '--help') {
       opts.help = true;
     } else if (arg === '-v' || arg === '--version') {
       opts.version = true;
@@ -78,12 +86,8 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       opts.format = parseFormat(argv[++i], '--format');
     } else if (arg.startsWith('--format=')) {
       opts.format = parseFormat(arg.slice('--format='.length), '--format');
-    } else if (arg.startsWith('-')) {
-      throw new CliArgError(`Unknown option: ${arg}`);
-    } else if (opts.input !== undefined) {
-      throw new CliArgError(`Unexpected extra argument: ${arg}`);
     } else {
-      opts.input = arg;
+      throw new CliArgError(`Unknown option: ${arg}`);
     }
   }
 
@@ -100,6 +104,7 @@ export function computeReport(
   opts: { bins?: number; eps?: number } = {},
 ): CliReport {
   assertSamples(samples);
+  assertOptions(opts);
   const { bins, eps } = opts;
   let positives = 0;
   for (const { outcome } of samples) {
@@ -157,7 +162,9 @@ export async function run(argv: readonly string[], io: CliIo): Promise<CliResult
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    // UTF-8 files may start with a byte order mark. Only remove that prefix;
+    // a BOM elsewhere must still be rejected by the JSON parser.
+    parsed = JSON.parse(raw.startsWith('\uFEFF') ? raw.slice(1) : raw);
   } catch (error) {
     return { stdout: '', stderr: `Input is not valid JSON: ${message(error)}\n`, exitCode: 1 };
   }
@@ -182,8 +189,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<CliResult
 
 function parseBins(value: string | undefined, flag: string): number {
   const n = parseNumber(value, flag);
-  if (!Number.isInteger(n) || n < 1) {
-    throw new CliArgError(`${flag} expects a positive integer, received "${value}".`);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new CliArgError(`${flag} expects a positive safe integer, received "${value}".`);
   }
   return n;
 }
@@ -232,7 +239,7 @@ function formatTable(r: CliReport): string {
     `${'Log loss'.padEnd(label)}${fmt(r.logLoss)}`,
     `${'Expected calibration error'.padEnd(label)}${fmt(r.expectedCalibrationError)}`,
     '',
-    'Brier decomposition (Brier = reliability - resolution + uncertainty)',
+    'Brier decomposition (bin-mean forecasts)',
     `${'  reliability'.padEnd(label)}${fmt(r.decomposition.reliability)}`,
     `${'  resolution'.padEnd(label)}${fmt(r.decomposition.resolution)}`,
     `${'  uncertainty'.padEnd(label)}${fmt(r.decomposition.uncertainty)}`,
@@ -257,7 +264,7 @@ function helpText(version: string): string {
     'Calibration metrics for probabilistic (binary) forecasts.',
     '',
     'USAGE:',
-    '  forecast-calibration-kit [FILE] [options]',
+    '  forecast-calibration-kit [options] [--] [FILE]',
     '  cat data.json | forecast-calibration-kit [options]',
     '',
     'INPUT:',
@@ -269,10 +276,16 @@ function helpText(version: string): string {
     '  --eps <e>        Probability clamp for log loss, in (0, 0.5) (default: 1e-15).',
     '  -h, --help       Show this help.',
     '  -v, --version    Show version.',
+    '  --              End options (for file names starting with "-").',
     '',
   ].join('\n');
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch {
+    // Reading a message or converting a thrown value may itself invoke user code.
+    return 'Unknown error';
+  }
 }
