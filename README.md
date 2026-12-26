@@ -231,6 +231,10 @@ exits `1` quietly, without a stack trace.
 Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) for how to
 set up the project, run the checks, and open a pull request.
 
+## Author
+
+Built by [Donizeti Ferreira](https://d7bots.com/en). I keep companies' operations running with software, automation and AI.
+
 ## License
 
 [MIT](./LICENSE) © Donizeti Ferreira
